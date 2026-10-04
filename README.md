@@ -479,3 +479,13 @@ See [CHANGELOG.md](CHANGELOG.md).
 ## License
 
 MIT
+
+### Multi-season release collections
+
+Drop the collection folder into Show mode. Collections such as
+`Euphoria.S01.-.S02.Complete` are detected as show roots and automatically enable
+recursive scanning, multiple seasons, and `Season XX` folders. All episode
+release folders are included, including specials (`S00`). The filename supplies
+the season and episode; parent folders provide a fallback. Conflicting season
+labels or an unknown season stop the preview so files are not silently skipped.
+Review the preview, then apply as usual. Matching episode sidecars are retained.

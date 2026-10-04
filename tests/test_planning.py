@@ -700,6 +700,55 @@ class PlanningTests(unittest.TestCase):
             self.assertTrue(any(item.kind == "season-nfo" and item.new_path.name == "season.nfo" for item in plan))
             self.assertTrue(any(item.kind == "season-image" and item.new_path.name == "folder.jpg" for item in plan))
 
+    def test_multi_season_collection_keeps_all_release_folders(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            show = root / "Euphoria.S01.-.S02.Complete.German.2160p"
+            expected = {(0, e) for e in (1, 2)} | {(s, e) for s in (1, 2) for e in range(1, 9)}
+            for season, episode in expected:
+                release = show / f"Euphoria.S{season:02d}E{episode:02d}.Release"
+                release.mkdir(parents=True)
+                (release / f"Euphoria.S{season:02d}E{episode:02d}.mkv").write_bytes(b"video")
+                (release / f"Euphoria.S{season:02d}E{episode:02d}.nfo").write_bytes(b"metadata")
+            plan = flatten_plan(build_multi_season_episode_plans(
+                show, "Euphoria", 1, {".mkv"}, True, True, False,
+                rename_show_folder=True, normalize_season_folder=True, normalize_show_nfo=True))
+            self.assertEqual(len(plan), 36)
+            self.assertEqual(validate_plan(plan), [])
+            self.assertFalse(any(i.kind == "delete" for i in plan))
+            targets = {i.new_path for i in plan if i.kind == "video"}
+            self.assertEqual(targets, {root / "Euphoria" / f"Season {s:02d}" / f"Euphoria - S{s:02d}E{e:02d}.mkv" for s, e in expected})
+            rename_files(plan, undo_log=root / "rename-log.json")
+            self.assertTrue(all(i.new_path.exists() for i in plan))
+
+    def test_multi_season_flat_files_and_parent_episode_identifiers(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            show = Path(tmp) / "Show"
+            release = show / "Show.S00E02.Release"
+            release.mkdir(parents=True)
+            (release / "video.mkv").touch()
+            (show / "Show.S01E04.mkv").touch()
+            (show / "Show.S02E07.mkv").touch()
+            plan = flatten_plan(build_multi_season_episode_plans(
+                show, "Show", 1, {".mkv"}, True, False, False, normalize_season_folder=True))
+            self.assertEqual({i.new_path.name for i in plan}, {"Show - S00E02.mkv", "Show - S01E04.mkv", "Show - S02E07.mkv"})
+            self.assertEqual(len({i.old_path for i in plan}), 3)
+
+    def test_multi_season_rejects_unknown_or_conflicting_seasons(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            show = Path(tmp) / "Show"
+            show.mkdir()
+            unknown = show / "video.mkv"
+            unknown.touch()
+            with self.assertRaisesRegex(ValueError, "Cannot determine season"):
+                build_multi_season_episode_plans(show, "Show", 1, {".mkv"}, True, False, False)
+            unknown.unlink()
+            season = show / "Season 01"
+            season.mkdir()
+            (season / "Show.S02E01.mkv").touch()
+            with self.assertRaisesRegex(ValueError, "Conflicting season"):
+                build_multi_season_episode_plans(show, "Show", 1, {".mkv"}, True, False, False)
+
     def test_multi_season_show_root_builds_each_season(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -779,6 +828,12 @@ class DetectionTests(unittest.TestCase):
         title, season = parse_show_folder_name(Path("/Shows/Blue Mountain State/Blue.Mountain.State.S01"))
         self.assertEqual(title, "Blue Mountain State")
         self.assertEqual(season, 1)
+
+    def test_collection_range_is_show_root(self) -> None:
+        self.assertEqual(parse_show_folder_name(Path("/Downloads/Euphoria.S01.-.S02.Complete.German.2160p")), ("Euphoria", None))
+
+    def test_episode_release_title_and_season(self) -> None:
+        self.assertEqual(parse_show_folder_name(Path("/Downloads/Euphoria.S00E02.Release")), ("Euphoria", 0))
 
     def test_parse_show_specials_folder(self) -> None:
         title, season = parse_show_folder_name(Path("/Shows/Example Show/Season 00"))

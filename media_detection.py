@@ -23,6 +23,14 @@ def parse_show_folder_name(folder: Path) -> tuple[str, int | None]:
     parent_name = normalize_release_name(folder.parent.name)
     grandparent_name = normalize_release_name(folder.parent.parent.name) if folder.parent.parent != folder.parent else ""
 
+    # A collection range is a show root, not a single-season selection.
+    collection = re.search(r"(?i)^(?P<title>.+?)\s+s\d{1,3}\s*(?:-|to|bis)\s*s\d{1,3}\b", folder_name)
+    if collection:
+        return collection.group("title").strip(" -_."), None
+    episode = re.search(r"(?i)^(?P<title>.+?)\s+s(?P<season>\d{1,3})e\d{1,3}\b", folder_name)
+    if episode:
+        return episode.group("title").strip(" -_."), int(episode.group("season"))
+
     if folder_name.lower() in {"season 0", "season 00", "staffel 0", "staffel 00", "s0", "s00"}:
         return parent_name, 0
 

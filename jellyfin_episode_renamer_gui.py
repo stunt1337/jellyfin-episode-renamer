@@ -382,7 +382,7 @@ class EpisodeRenamerApp(BaseTk):
             variable=self.multi_season_var,
         )
         self.multi_season_check.grid(row=0, column=8, padx=(0, 12))
-        self.add_tooltip(self.multi_season_check, "Detect and process multiple season folders in one scan.")
+        self.add_tooltip(self.multi_season_check, "Detect seasons from all episode files and release folders in one scan.")
         self.cleanup_stale_paths_check = ttk.Checkbutton(
             show_options,
             text="Clean old paths",

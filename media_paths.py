@@ -95,6 +95,8 @@ def looks_like_season_path(path: Path) -> bool:
 
 def looks_like_specific_season_path(path: Path, season: int) -> bool:
     normalized = normalize_name(path.name)
+    if re.search(r"(?i)\bs\d{1,3}\s*(?:-|to|bis)\s*s\d{1,3}\b", normalized):
+        return False
     season_pattern = f"0*{season}"
     patterns = [
         rf"^(?:s(?:eason)?|staffel|season)\s*{season_pattern}$",
@@ -105,6 +107,8 @@ def looks_like_specific_season_path(path: Path, season: int) -> bool:
 
 def extract_season_number(path: Path) -> int | None:
     normalized = normalize_name(path.name)
+    if re.search(r"(?i)\bs\d{1,3}\s*(?:-|to|bis)\s*s\d{1,3}\b", normalized):
+        return None
     patterns = [
         r"^(?:s(?:eason)?|staffel|season)\s*0*(\d{1,3})$",
         r"(?:^|\s)(?:s(?:eason)?|staffel|season)\s*0*(\d{1,3})(?:\s|$)",

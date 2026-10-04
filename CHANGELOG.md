@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Process every episode release folder in multi-season collections, including specials and loose video files.
+- Recognize season ranges as show roots and enable the appropriate GUI settings on drop.
+- Keep all collection targets under one show root; reject unknown and conflicting season labels.
+- Add regression tests for the 18-episode Euphoria collection and mixed file layouts.
+
 ## v1.5.0 - Batch workflow, split versions, and rename safety
 
 ### Added
