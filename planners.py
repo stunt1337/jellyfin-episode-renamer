@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from episode_review import EpisodeNumber
 from typing import Callable
 
 from media_tags import MediaTagOptions, append_media_tags
@@ -75,6 +76,8 @@ def build_episode_plans(
     split_versions: bool = False,
     selected_files: list[Path] | None = None,
     target_root: Path | None = None,
+    overrides: dict[Path, EpisodeNumber] | None = None,
+    episode_titles: dict[tuple[int, int], str] | None = None,
 ) -> list[EpisodePlan]:
     iterator = folder.rglob("*") if recursive else folder.iterdir()
     files = sorted(
@@ -127,9 +130,20 @@ def build_episode_plans(
                 episode_span = extract_episode_span(old_path, episode_root)
                 if episode_span is not None:
                     episode_start, episode_end = episode_span
+        source = "Path"
         if episode_start is None:
             episode_start = start_episode + offset
-        base_stem = episode_stem(series_name, season, episode_start, episode_end, episode_suffix)
+            source = "Check order"
+        if episode_end == episode_start:
+            episode_end = None
+        number = (overrides or {}).get(old_path) or EpisodeNumber(season, episode_start, episode_end, source)
+        if number.end is not None:
+            episode_suffix = ""
+        base_stem = episode_stem(series_name, number.season, number.start, number.end, episode_suffix)
+        if episode_titles:
+            names = [episode_titles.get((number.season, ep)) for ep in range(number.start, (number.end or number.start) + 1)]
+            if names and all(names):
+                base_stem += " - " + " + ".join(names)
         path_media_tags = media_tags_for_path(media_tags, old_path)
         new_stem = append_media_tags(base_stem, path_media_tags)
         folder_stem = new_stem if media_tags_in_folders else base_stem
@@ -153,6 +167,9 @@ def build_episode_plans(
                 rename_show_folder=rename_show_folder,
                 normalize_season_folder=normalize_season_folder,
             )
+        # Resolve the original show root before changing the destination season.
+        if number.season != season and (split_versions or normalize_season_folder):
+            target_dir = target_dir.parent / f"Season {number.season:02d}"
         video_item = RenameItem(
             old_path=old_path,
             new_path=target_dir / f"{new_stem}{old_path.suffix.lower()}",
@@ -160,7 +177,7 @@ def build_episode_plans(
         )
         sidecars = tuple(build_sidecar_items(old_path, target_dir, new_stem)) if include_sidecars else ()
         planned_sidecar_sources.update(item.old_path for item in sidecars)
-        plans.append(EpisodePlan(video=video_item, sidecars=sidecars))
+        plans.append(EpisodePlan(video=video_item, sidecars=sidecars, number=number))
 
     if include_sidecars and episode_from_path and selected_files is None:
         orphan_sidecars = build_orphan_sidecar_items(
@@ -217,6 +234,8 @@ def build_multi_season_episode_plans(
     media_tags: MediaTagOptions | MediaTagResolver | None = None,
     media_tags_in_folders: bool = False,
     split_versions: bool = False,
+    overrides: dict[Path, EpisodeNumber] | None = None,
+    episode_titles: dict[tuple[int, int], str] | None = None,
 ) -> list[EpisodePlan]:
     # Scan every video once. A release folder is not necessarily a season folder.
     iterator = folder.rglob("*") if recursive else folder.iterdir()
@@ -259,7 +278,7 @@ def build_multi_season_episode_plans(
             normalize_season_folder=normalize_season_folder,
             normalize_show_nfo=False, include_show_sidecars=False,
             media_tags=media_tags, media_tags_in_folders=media_tags_in_folders,
-            split_versions=split_versions, selected_files=videos, target_root=folder,
+            split_versions=split_versions, selected_files=videos, target_root=folder, overrides=overrides, episode_titles=episode_titles,
         ))
     if plans and include_sidecars and not split_versions and (rename_show_folder or normalize_season_folder):
         season = min(key[0] for key in groups)

@@ -10,6 +10,8 @@ Series Name - S01E03.mkv
 
 It is designed for local media libraries where episode or movie files still use release names, plain numbers, or nested release folders.
 
+[Deutsche Anleitung für Vorschau, Auto-Modus, TMDB, Bereinigung und Verlauf](docs/GUI_TOOLS.md)
+
 ## Features
 
 - Renames episode files to `Series Name - SxxEyy.ext`
@@ -28,11 +30,46 @@ It is designed for local media libraries where episode or movie files still use 
 - Preview warnings for no-op items, existing targets, duplicate episode targets, and loose episode targets
 - Removes old source folders after renaming when they are empty
 - Undo log for the last rename operation
-- Persistent rename history with undo by run ID from the command line
+- Persistent rename history with undo by run ID from the GUI and command line
 - Optional batch mode for planning or applying direct child media folders
 - Ignores `sample`, `samples`, and `.trickplay` folders
 - Graphical interface for previewing and applying rename plans
-- No external Python dependencies
+- No external Python dependencies for the core workflow
+
+## Desktop tools
+
+Drop one folder on the window or use **Browse**. In Show mode, dropping a
+season folder enables path-based episode detection. Open **Tools** beside
+the folder field.
+
+| Action | Behavior |
+| --- | --- |
+| Auto preview | Recursively inspect a mixed download folder, optionally with ffprobe. Review per-video destinations under the selected folder. Movies need a year. Ambiguous jobs and collisions are skipped. **Apply OK Jobs** applies all eligible jobs after confirmation. |
+| Find titles on TMDB | Choose a movie or show and year. Optionally add German episode titles in the regular preview. Enter a TMDB API Read Access Token when prompted or set `TMDB_READ_TOKEN`. |
+| Review release extras | Select samples, links, checksums or release text to move into a hidden `.jellyfin-review` folder. No permanent deletion. |
+| Rename history | Restore an earlier run, including a release review move. Undo dependent jobs newest first. Each batch job is logged separately. |
+
+Auto preview uses its own folder layout and matches sidecars by video stem.
+Use regular Preview for manual edits and TMDB episode names. TMDB receives
+the search query and, for episode lookups, the show ID and season numbers.
+The application does not save the token. See the [TMDB authentication guide](https://developer.themoviedb.org/docs/authentication-application).
+
+[![TMDB](docs/tmdb.svg)](https://www.themoviedb.org/)
+
+This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+## Reviewing episodes in the GUI
+
+Double-click a video in the regular preview to enter a code like `S02E04` or
+`S02E04-E05`. Clear the entry to restore automatic numbering. The preview
+recalculates linked sidecars and checks conflicts again. Enable season folder
+normalization to move corrected episodes into the corresponding season folders.
+Edits are temporary and do not apply to batch jobs.
+
+Click the summary for the full report. **Path** means the episode number was
+parsed from a file or folder name. **Check order** means sequential numbering
+was used. **Manual** marks your corrections. Gaps cover only numbers between
+observed episodes in the preview, excluding specials. No online catalog is used.
 
 ## Requirements
 
@@ -45,6 +82,10 @@ It is designed for local media libraries where episode or movie files still use 
 ```text
 jellyfin_episode_renamer.py      CLI entry point and compatibility exports
 jellyfin_episode_renamer_gui.py  Tkinter preview/apply GUI
+gui_tools.py                     Desktop tools and cancellable background work
+library_tools.py                 Mixed media detection and release review plans
+tmdb_client.py                   Optional TMDB search and episode lookup
+episode_review.py                Manual episode identifiers and internal gaps
 planners.py                      Movie and episode rename plan builders
 sidecars.py                      Metadata, artwork, subtitles, and trickplay handling
 rename_ops.py                    Validation, apply, cleanup, and undo
@@ -79,7 +120,7 @@ The GUI creates `settings.txt` automatically from `settings.example.txt` if it d
 
 For movies, enable **Movie mode**, enter the movie title and release year, then run **Preview**. For shows, keep **Show/Series mode** enabled. The GUI uses one shared **Year** field for movie release years and show root years. Movie mode and Show/Series mode are mutually exclusive, and Movie mode ignores season and start episode values. Switching modes automatically enables the recommended Jellyfin structure options for that media type.
 
-If `tkinterdnd2` is installed, you can drag a folder directly into the folder field:
+If `tkinterdnd2` is installed, you can drag a folder directly onto the application window:
 
 ```bash
 python3 -m pip install tkinterdnd2

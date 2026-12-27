@@ -139,6 +139,13 @@ def rename_files(
     rename_items = [item for item in changed_items if item.kind != "delete"]
     delete_items = [item for item in changed_items if item.kind == "delete"]
 
+    for index, item in enumerate(rename_items, start=1):
+        if not item.old_path.exists():
+            raise FileNotFoundError(f"Source disappeared after preview: {item.old_path}")
+        temporary = item.old_path.with_name(f".rename_tmp_{index}_{item.old_path.name}")
+        if temporary.exists() or temporary.is_symlink():
+            raise FileExistsError(f"Temporary path already occupied: {temporary}")
+
     if undo_log is not None:
         write_undo_log(rename_items, undo_log)
 
@@ -205,7 +212,7 @@ def is_relative_to(path: Path, parent: Path) -> bool:
 
 
 def write_undo_log(items: list[RenameItem], undo_log: Path) -> None:
-    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     data = {
         "run_id": run_id,
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -253,22 +260,31 @@ def rename_history_runs(history_log: Path = RENAME_HISTORY_FILE) -> list[dict[st
 
 
 def undo_from_history(run_id: str, history_log: Path = RENAME_HISTORY_FILE) -> int:
-    run = next((entry for entry in rename_history_runs(history_log) if str(entry.get("run_id", "")) == run_id), None)
-    if run is None:
+    matches = [r for r in rename_history_runs(history_log) if str(r.get("run_id", "")) == run_id]
+    if not matches:
         raise FileNotFoundError(f"Rename history run not found: {run_id}")
+    if len(matches) > 1:
+        raise RuntimeError("Multiple legacy runs share this ID. Select the exact run in Rename history.")
+    return restore_run(matches[0], history_log)
+
+
+def restore_run(run, history_log=RENAME_HISTORY_FILE):
+    run_id = run.get("run_id")
+    if run.get("undone_at"):
+        raise RuntimeError("This run has already been undone.")
     items_data = run.get("items", [])
-    if not isinstance(items_data, list):
+    if not isinstance(items_data, list) or not items_data:
         raise RuntimeError(f"Rename history run has no item list: {run_id}")
 
     cleanup_dirs: list[Path] = []
     items: list[RenameItem] = []
     for entry in reversed(items_data):
         if not isinstance(entry, dict):
-            continue
+            raise RuntimeError("Invalid history item")
         old_path = entry.get("old_path")
         new_path = entry.get("new_path")
-        if not isinstance(old_path, str) or not isinstance(new_path, str):
-            continue
+        if not isinstance(old_path, str) or not isinstance(new_path, str) or not old_path or not new_path:
+            raise RuntimeError("Invalid history path")
         cleanup_dirs.append(Path(new_path).parent)
         items.append(
             RenameItem(
@@ -277,6 +293,7 @@ def undo_from_history(run_id: str, history_log: Path = RENAME_HISTORY_FILE) -> i
                 kind=str(entry.get("kind", "file")),
             )
         )
+    check_restore(items)
     errors = validate_plan(items)
     if errors:
         raise RuntimeError("\n".join(errors))
@@ -286,30 +303,35 @@ def undo_from_history(run_id: str, history_log: Path = RENAME_HISTORY_FILE) -> i
             directory.rmdir()
         except OSError:
             pass
+    mark_restored(run, history_log)
     return len(items)
+
+
+def check_restore(items):
+    sources = {i.old_path for i in items}
+    for item in items:
+        if not item.old_path.exists() or item.old_path.is_symlink():
+            raise RuntimeError(f"Missing or linked source: {item.old_path}")
+        if item.new_path not in sources and (item.new_path.exists() or item.new_path.is_symlink()):
+            raise RuntimeError(f"Cannot restore over an occupied path: {item.new_path}")
+
+
+def mark_restored(run, history_log):
+    history = read_rename_history(history_log)
+    for entry in history["runs"]:
+        if entry == run:
+            entry["undone_at"] = datetime.now(timezone.utc).isoformat()
+            history_log.write_text(json.dumps(history, indent=2), encoding="utf-8")
+            break
 
 
 def undo_from_log(undo_log: Path) -> int:
     data = json.loads(undo_log.read_text(encoding="utf-8"))
-    cleanup_dirs = [Path(entry["new_path"]).parent for entry in data.get("items", [])]
-    items = [
-        RenameItem(
-            old_path=Path(entry["new_path"]),
-            new_path=Path(entry["old_path"]),
-            kind=entry.get("kind", "file"),
-        )
-        for entry in reversed(data.get("items", []))
-    ]
-    errors = validate_plan(items)
-    if errors:
-        raise RuntimeError("\n".join(errors))
-    rename_files(items, undo_log=None, cleanup_empty_dirs=False)
-    for directory in sorted(set(cleanup_dirs), key=lambda path: len(path.parts), reverse=True):
-        try:
-            directory.rmdir()
-        except OSError:
-            pass
-    return len(items)
+    history_log = undo_log.with_name(RENAME_HISTORY_FILE.name)
+    for run in rename_history_runs(history_log):
+        if data.get("run_id") and all(run.get(k) == data.get(k) for k in ("run_id", "created_at", "items")):
+            return restore_run(run, history_log)
+    return restore_run(data, history_log)
 
 
 def count_changed(items: list[RenameItem]) -> int:
@@ -327,6 +349,8 @@ def find_stale_source_dirs(selected_folder: Path, plan: list[tuple[Path, Path]] 
     if any(is_relative_to(target, selected_folder) for target in target_paths):
         return []
     if not any(is_relative_to(item.old_path.resolve(), selected_folder) for item in changed_items):
+        return []
+    if (selected_folder / ".jellyfin-review").exists():
         return []
     return [selected_folder]
 

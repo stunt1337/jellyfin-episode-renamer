@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from episode_review import EpisodeNumber
+
 
 @dataclass(frozen=True)
 class RenameItem:
@@ -15,6 +17,7 @@ class RenameItem:
 class EpisodePlan:
     video: RenameItem
     sidecars: tuple[RenameItem, ...]
+    number: EpisodeNumber | None = None
 
     @property
     def all_items(self) -> tuple[RenameItem, ...]:

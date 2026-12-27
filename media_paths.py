@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 
-IGNORED_FOLDER_NAMES = {"sample", "samples"}
+IGNORED_FOLDER_NAMES = {"sample", "samples", ".jellyfin-review"}
 
 
 def natural_key(path: Path) -> list[object]:

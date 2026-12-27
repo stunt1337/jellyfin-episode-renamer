@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## v1.6.0 - Smart Preview & Automation
+
+- Edit episode codes in the desktop preview and inspect number sources and internal season gaps.
+- Accept folder drops on the window and enable path detection for dropped seasons in Show mode.
+- Add mixed download Auto preview with optional ffprobe tags, sidecars and cross-job collision checks.
+- Add optional TMDB title, year and German episode lookup with explicit result selection.
+- Move selected release extras into a reversible review folder excluded from regular media scans.
+- Expose history undo in the GUI, record restored runs and check source availability before restoring.
+- Document the new workflows in the [German desktop guide](docs/GUI_TOOLS.md).
 
 - Process every episode release folder in multi-season collections, including specials and loose video files.
 - Recognize season ranges as show roots and enable the appropriate GUI settings on drop.

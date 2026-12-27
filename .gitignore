@@ -2,6 +2,11 @@
 __pycache__/
 *.py[cod]
 settings.txt
+profiles.json
+.env
+.env.*
+.jellyfin-review/
+*.zip
 rename-log.json
 rename-history.json
 media-tag-cache.json

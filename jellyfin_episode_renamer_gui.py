@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+from tkinter import simpledialog
+from episode_review import episode_gaps, parse_edit
 import tkinter as tk
 from dataclasses import asdict
 from pathlib import Path
@@ -32,6 +34,7 @@ from jellyfin_episode_renamer import (
     undo_from_log,
     validate_plan,
 )
+from gui_tools import LibraryTools
 from batch_ops import BatchJob, build_batch_jobs
 from plan_warnings import PlanWarning, build_plan_warnings, format_plan_warnings
 from media_detection import parse_movie_folder_name, parse_show_folder_name, looks_like_season_folder
@@ -165,13 +168,14 @@ class Tooltip:
             self.tipwindow = None
 
 
-class EpisodeRenamerApp(BaseTk):
+class EpisodeRenamerApp(LibraryTools, BaseTk):
     def __init__(self) -> None:
         super().__init__()
         self.title("Jellyfin Episode Renamer")
         self.geometry("1220x820")
         self.minsize(1080, 700)
 
+        self.episode_overrides = {}
         self.plan: list[RenameItem] = []
         self.plan_warnings: list[PlanWarning] = []
         self.episode_plans: list = []
@@ -293,6 +297,7 @@ class EpisodeRenamerApp(BaseTk):
         folder_scroll = ttk.Scrollbar(folder_frame, orient="horizontal", command=self.folder_entry.xview)
         folder_scroll.grid(row=1, column=0, sticky="ew")
         self.folder_entry.configure(xscrollcommand=folder_scroll.set)
+        self.add_tools(folder_frame)
         self.enable_folder_drop()
         ttk.Button(settings, text="Browse", command=self.browse_folder).grid(row=0, column=2, padx=(8, 0), pady=4)
 
@@ -520,7 +525,7 @@ class EpisodeRenamerApp(BaseTk):
         columns = ("kind", "warning", "current", "new", "folder")
         self.tree = ttk.Treeview(table_frame, columns=columns, show="headings", selectmode="browse", style="Preview.Treeview")
         self.tree.heading("kind", text="Kind")
-        self.tree.heading("warning", text="Warning")
+        self.tree.heading("warning", text="Warning / source")
         self.tree.heading("current", text="Current name")
         self.tree.heading("new", text="Target name")
         self.tree.heading("folder", text="Target folder")
@@ -532,8 +537,13 @@ class EpisodeRenamerApp(BaseTk):
         self.tree.grid(row=0, column=0, sticky="nsew")
         self.tree.bind("<<TreeviewSelect>>", self._update_preview_details)
 
+        self.tree.bind("<Double-1>", self.edit_episode)
+        self.review_button = ttk.Button(table_frame, command=self.show_episode_review)
+        self.review_button.grid(row=1, column=0, sticky="ew", pady=(5, 0))
+        self.review_button.grid_remove()
+
         details = ttk.LabelFrame(table_frame, text="Selected item", padding=(10, 8), style="Preview.TLabelframe")
-        details.grid(row=1, column=0, sticky="ew", pady=(10, 0))
+        details.grid(row=2, column=0, sticky="ew", pady=(10, 0))
         details.columnconfigure(1, weight=1)
         details.columnconfigure(3, weight=1)
         details.columnconfigure(5, weight=1)
@@ -545,7 +555,7 @@ class EpisodeRenamerApp(BaseTk):
         ttk.Entry(details, textvariable=self.preview_target_folder_var, state="readonly", style="Preview.TEntry").grid(row=0, column=5, sticky="ew", pady=2)
 
         diff = ttk.LabelFrame(table_frame, text="Diff preview", padding=(10, 8), style="Preview.TLabelframe")
-        diff.grid(row=2, column=0, sticky="nsew", pady=(10, 0))
+        diff.grid(row=3, column=0, sticky="nsew", pady=(10, 0))
         diff.columnconfigure(0, weight=1)
         diff.columnconfigure(1, weight=1)
         diff.rowconfigure(1, weight=1)
@@ -625,8 +635,12 @@ class EpisodeRenamerApp(BaseTk):
     def enable_folder_drop(self) -> None:
         if DND_FILES is None:
             return
-        self.folder_entry.drop_target_register(DND_FILES)
-        self.folder_entry.dnd_bind("<<Drop>>", self.handle_folder_drop)
+        for target in (self, self.folder_entry):
+            target.drop_target_register(DND_FILES)
+            target.dnd_bind("<<Drop>>", self.handle_folder_drop)
+
+    def video_extensions(self):
+        return parse_extensions(self.extensions_var.get())
 
     def handle_folder_drop(self, event: tk.Event) -> None:
         paths = self.tk.splitlist(event.data)
@@ -642,6 +656,9 @@ class EpisodeRenamerApp(BaseTk):
         self.status_var.set("Folder set from dropped path.")
 
     def clear_preview_state(self) -> None:
+        self.episode_overrides = {}
+        self.review_button.grid_remove()
+        self.tmdb_names = {}
         self.plan = []
         self.plan_warnings = []
         self.episode_plans = []
@@ -807,6 +824,7 @@ class EpisodeRenamerApp(BaseTk):
         return bool(detect_season_folders(folder, parse_extensions(self.extensions_var.get())))
 
     def apply_show_season_recommended_settings(self) -> None:
+        self.episode_from_path_var.set(True)
         self.include_sidecars_var.set(True)
         self.flatten_var.set(False)
         self.normalize_movie_nfo_var.set(False)
@@ -1084,10 +1102,47 @@ class EpisodeRenamerApp(BaseTk):
         else:
             self.status_var.set(f"Scanned media tags for {len(video_items)} file(s).")
 
+    def edit_episode(self, event) -> None:
+        row = self.tree.identify_row(event.y)
+        if not row or self.tree.identify_region(event.x, event.y) != "cell":
+            return
+        item = self.plan[int(row)]
+        number = self.review_numbers.get(item.old_path)
+        if not number:
+            return
+        value = simpledialog.askstring(
+            "Edit episode", f"{item.old_path.name}\nSeason and episode (S01E03 or S01E03-E04). Leave blank to reset.",
+            initialvalue=number.code, parent=self)
+        if value is None:
+            return
+        try:
+            if value.strip():
+                self.episode_overrides[item.old_path] = parse_edit(value)
+            else:
+                self.episode_overrides.pop(item.old_path, None)
+        except ValueError as error:
+            self.show_error("Invalid episode", str(error))
+            return
+        self.preview()
+        for index, updated in enumerate(self.plan):
+            if updated.old_path == item.old_path:
+                self.tree.selection_set(str(index))
+                self.tree.see(str(index))
+                break
+
+    def show_episode_review(self) -> None:
+        gaps = episode_gaps(self.review_numbers.values())
+        lines = ["Internal gaps in the current preview (excluding specials):", ", ".join(gaps) or "None",
+                 "", "Path = episode from filename or folder. Check order = sequential numbering.",
+                 "Double-click a video to edit. Clear the entry to reset.", ""]
+        lines.extend(f"{n.code}  [{n.source}]  {path.name}" for path, n in self.review_numbers.items())
+        self.show_scrollable_error("Episode review", "\n".join(lines))
+
     def preview(self) -> None:
         try:
             self.episode_plans = self._build_episode_plans_from_form()
         except ValueError as error:
+            self.clear_preview_state()
             self.show_error("Invalid settings", str(error))
             return
 
@@ -1383,7 +1438,7 @@ class EpisodeRenamerApp(BaseTk):
         ok_jobs = self.batch_applyable_jobs(jobs, warning_cache)
         skipped = len(jobs) - len(ok_jobs)
         summary_var = tk.StringVar(
-            value=f"{len(jobs)} batch folder(s), {len(ok_jobs)} applyable, {skipped} skipped or review needed."
+            value=f"{len(jobs)} job(s), {len(ok_jobs)} ready, {skipped} skipped or review needed."
         )
         ttk.Label(frame, textvariable=summary_var).grid(row=0, column=0, sticky="w")
 
@@ -1473,13 +1528,13 @@ class EpisodeRenamerApp(BaseTk):
         def update_details(event: tk.Event | None = None) -> None:
             selection = tree.selection()
             if not selection:
-                set_details("No batch folder selected.")
+                set_details("No job selected.")
                 return
             index = int(selection[0])
             job = jobs[index]
             warnings = warning_cache[index]
             lines = [
-                f"Folder: {job.folder}",
+                f"Source: {job.folder}",
                 f"Detected title: {job.title}",
                 f"Status: {job_status(index, job).upper()}",
                 f"Items: {len(job.items)}",
@@ -1494,12 +1549,12 @@ class EpisodeRenamerApp(BaseTk):
                 lines.append("Warnings:")
                 lines.extend(f"- [{warning.severity.upper()}] {warning.title}: {warning.path}" for warning in warnings[:12])
                 lines.append("")
-            preview_items = [item for item in job.items if item.old_path != item.new_path][:12]
+            preview_items = [item for item in job.items if item.old_path != item.new_path]
             if preview_items:
                 lines.append("Rename preview:")
                 for item in preview_items:
                     lines.append(f"- {item.old_path.name}")
-                    lines.append(f"  -> {item.new_path.name}")
+                    lines.append(f"  -> {item.new_path}")
             else:
                 lines.append("No rename changes for this folder.")
             set_details("\n".join(lines))
@@ -1512,7 +1567,7 @@ class EpisodeRenamerApp(BaseTk):
                 return
             confirmed = messagebox.askyesno(
                 "Apply batch renames",
-                f"Apply {total_changes} rename/delete change(s) across {len(current_ok_jobs)} batch folder(s)?\n\n"
+                f"Apply {total_changes} rename/delete change(s) across {len(current_ok_jobs)} job(s)?\n\n"
                 "Jobs with conflicts or blocking warnings will be skipped.",
             )
             if not confirmed:
@@ -1521,6 +1576,10 @@ class EpisodeRenamerApp(BaseTk):
             failed: list[str] = []
             for job in current_ok_jobs:
                 try:
+                    errors = validate_plan(list(job.items))
+                    if errors:
+                        failed.append(errors[0])
+                        continue
                     result = rename_files(list(job.items))
                     total += result.renamed_count
                 except OSError as error:
@@ -1601,6 +1660,7 @@ class EpisodeRenamerApp(BaseTk):
         self.status_var.set(
             f"Done: renamed {result.renamed_count} item(s), removed {len(result.removed_empty_dirs) + len(removed_stale_dirs)} folder(s)."
         )
+        self.episode_overrides = {}
         messagebox.showinfo("Done", f"Renamed {result.renamed_count} item(s).{cleanup_text}")
         self.preview()
 
@@ -1658,6 +1718,9 @@ class EpisodeRenamerApp(BaseTk):
         if not title:
             raise ValueError("Title is required.")
 
+        titles = {}
+        if getattr(self, "tmdb_context", None) == (self.folder_var.get(), title, self.year_var.get()):
+            titles = self.tmdb_names
         if self.movie_mode_var.get():
             media_plans = build_movie_plans(
                 folder=folder,
@@ -1674,6 +1737,8 @@ class EpisodeRenamerApp(BaseTk):
             )
         elif self.show_mode_var.get() and self.multi_season_var.get():
             media_plans = build_multi_season_episode_plans(
+                overrides=getattr(self, "episode_overrides", {}),
+                episode_titles=titles,
                 folder=folder,
                 series_name=title,
                 start_episode=int(self.start_episode_var.get()),
@@ -1697,6 +1762,8 @@ class EpisodeRenamerApp(BaseTk):
                 raise ValueError("Season and start episode must be numbers.") from error
 
             media_plans = build_episode_plans(
+                overrides=getattr(self, "episode_overrides", {}),
+                episode_titles=titles,
                 folder=folder,
                 series_name=title,
                 season=season,
@@ -1759,6 +1826,21 @@ class EpisodeRenamerApp(BaseTk):
 
     def _fill_table(self, plan: list[RenameItem]) -> None:
         self.tree.delete(*self.tree.get_children())
+        self.review_numbers = {p.video.old_path: p.number for p in self.episode_plans if p.number}
+        numbers = self.review_numbers.values()
+        if numbers:
+            gaps = episode_gaps(numbers)
+            check = sum(n.source == "Check order" for n in numbers)
+            manual = sum(n.source == "Manual" for n in numbers)
+            summary = ", ".join(gaps[:3]) or "none"
+            if len(gaps) > 3:
+                summary += " …"
+            self.review_button.configure(text=(
+                f"{len(numbers)} videos  ·  {check} check order  ·  {manual} manual  ·  Gaps: {summary}"
+                "  |  View report  ·  Double-click a video to edit"))
+            self.review_button.grid()
+        else:
+            self.review_button.grid_remove()
         for index, item in enumerate(plan):
             folder_text = self._short_target_folder(item)
             warning_text = self._warning_text_for_item(item)
@@ -1766,6 +1848,11 @@ class EpisodeRenamerApp(BaseTk):
             tag_prefix = "even" if index % 2 == 0 else "odd"
             if warning_text:
                 tag_prefix += "warning"
+            number = self.review_numbers.get(item.old_path)
+            if number and not warning_text:
+                warning_text = number.source
+                if number.source == "Check order":
+                    tag_prefix += "warning"
             if is_conflict:
                 tag_prefix += "conflict"
             if item.kind == "delete":
